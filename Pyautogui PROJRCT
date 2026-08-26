@@ -1,0 +1,97 @@
+import pyautogui
+import pyperclip
+import time
+from datetime import datetime
+
+# STEP 1: Get current date and time
+now = datetime.now()
+
+date_time = now.strftime("%Y-%m-%d %I:%M %p")
+today = now.strftime("%Y-%m-%d")
+
+# File names with today's date
+excel_file = f"daily_report_{today}.xlsx"
+screenshot_file = f"daily_report_{today}.png"
+
+
+# STEP 2: Open Chrome
+pyautogui.hotkey("win", "r")
+time.sleep(2)
+
+pyautogui.write("chrome")
+pyautogui.press("enter")
+time.sleep(5)
+
+
+# STEP 3: Open Share Market Website
+url = "https://www.moneycontrol.com/indian-indices/nifty-50-9.html"
+
+pyautogui.write(url, interval=0.01)
+pyautogui.press("enter")
+time.sleep(10)
+
+
+# STEP 4: Copy Website Content
+pyautogui.hotkey("ctrl", "a")
+time.sleep(1)
+
+pyautogui.hotkey("ctrl", "c")
+time.sleep(2)
+
+market_data = pyperclip.paste()
+
+
+# STEP 5: Open Microsoft Excel
+pyautogui.hotkey("win", "r")
+time.sleep(2)
+
+pyautogui.write("excel")
+pyautogui.press("enter")
+time.sleep(8)
+
+
+# STEP 6: Enter Date and Time
+pyautogui.write(date_time)
+pyautogui.press("tab")
+
+
+# STEP 7: Paste Share Market Data
+pyperclip.copy(market_data)
+pyautogui.hotkey("ctrl", "v")
+pyautogui.press("tab")
+
+
+# STEP 8: Add Comment
+comment = "Morning share market update"
+
+pyautogui.write(comment)
+
+
+# STEP 9: Save Excel File
+
+save_path = rf"G:\Python_task\daily-report-bot\daily_report_{today}.xlsx"
+
+pyautogui.hotkey("ctrl", "shift", "s")
+time.sleep(3)
+
+# Click filename/location using keyboard
+pyautogui.hotkey("ctrl", "a")
+pyautogui.write(save_path)
+
+time.sleep(2)
+
+pyautogui.press("enter")
+time.sleep(5)
+
+# Confirm if Excel shows overwrite/format dialog
+pyautogui.press("enter")
+
+
+# STEP 10: Take Screenshot
+screenshot = pyautogui.screenshot()
+screenshot.save(screenshot_file)
+
+
+print("Daily Share Market Report Created Successfully!")
+print("Excel File:", excel_file)
+print("Screenshot:", screenshot_file)
