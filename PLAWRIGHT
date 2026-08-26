@@ -1,0 +1,427 @@
+import os
+import json
+import random
+from datetime import datetime
+
+from openpyxl import load_workbook, Workbook
+from playwright.sync_api import sync_playwright
+
+
+# ========================================
+# SETTINGS
+# ========================================
+
+INPUT_FILE = "contacts.xlsx"
+
+TODAY = datetime.now().strftime("%Y-%m-%d")
+
+JSON_REPORT = f"whatsapp_report_{TODAY}.json"
+EXCEL_REPORT = f"whatsapp_report_{TODAY}.xlsx"
+
+SCREENSHOT_FOLDER = "screenshots"
+SESSION_FOLDER = "whatsapp_session"
+
+os.makedirs(SCREENSHOT_FOLDER, exist_ok=True)
+
+
+# ========================================
+# HUMAN-LIKE RANDOM DELAY
+# ========================================
+
+def human_delay(page):
+    delay = random.randint(2000, 5000)
+    page.wait_for_timeout(delay)
+
+
+# ========================================
+# READ CONTACTS FROM EXCEL
+# C = Name
+# D = Phone
+# E = Message
+# ========================================
+
+def read_contacts():
+
+    if not os.path.exists(INPUT_FILE):
+        print(f"ERROR: {INPUT_FILE} not found!")
+        return []
+
+    workbook = load_workbook(INPUT_FILE)
+    sheet = workbook.active
+
+    contacts = []
+
+    # Start from row 2 because row 1 has headings
+    for row in sheet.iter_rows(min_row=2, values_only=True):
+
+        # Your Excel data is in C, D, E
+        name = row[2] if len(row) > 2 else None
+        phone = row[3] if len(row) > 3 else None
+        message = row[4] if len(row) > 4 else None
+
+        if name and phone:
+
+            contacts.append({
+                "name": str(name).strip(),
+                "phone": str(phone).strip(),
+                "message": str(message).strip()
+                if message else "Hello {name}!"
+            })
+
+    return contacts
+
+
+# ========================================
+# EXTRACT LAST 3 MESSAGES
+# ========================================
+
+def extract_last_messages(page):
+
+    messages = []
+
+    try:
+
+        message_elements = page.locator(
+            "span.selectable-text"
+        )
+
+        count = message_elements.count()
+
+        start = max(0, count - 3)
+
+        for i in range(start, count):
+
+            try:
+
+                text = message_elements.nth(i).inner_text()
+
+                if text.strip():
+                    messages.append(text.strip())
+
+            except Exception:
+                pass
+
+    except Exception as e:
+        print("Could not extract messages:", e)
+
+    return messages[-3:]
+
+
+# ========================================
+# MAIN PROGRAM
+# ========================================
+
+def main():
+
+    print("========================================")
+    print("WHATSAPP PLAYWRIGHT AUTOMATION BOT")
+    print("========================================")
+
+    contacts = read_contacts()
+
+    if not contacts:
+        print("No contacts found. Program stopped.")
+        return
+
+    print(f"Total contacts found: {len(contacts)}")
+
+    reports = []
+
+    with sync_playwright() as p:
+
+        # Open browser
+        browser = p.chromium.launch_persistent_context(
+            user_data_dir=SESSION_FOLDER,
+            headless=False,
+            viewport={
+                "width": 1280,
+                "height": 800
+            }
+        )
+
+        # Get existing page or create new page
+        if browser.pages:
+            page = browser.pages[0]
+        else:
+            page = browser.new_page()
+
+        # ========================================
+        # OPEN WHATSAPP WEB
+        # ========================================
+
+        print("\nOpening WhatsApp Web...")
+
+        page.goto(
+            "https://web.whatsapp.com",
+            wait_until="domcontentloaded"
+        )
+
+        print("Scan QR code if required...")
+
+        # Wait for WhatsApp
+        page.wait_for_timeout(15000)
+
+        try:
+
+            page.wait_for_selector(
+                "div[contenteditable='true']",
+                timeout=60000
+            )
+
+            print("WhatsApp Web ready!")
+
+        except Exception:
+
+            print("Please finish WhatsApp login...")
+            page.wait_for_timeout(30000)
+
+        # ========================================
+        # PROCESS CONTACTS
+        # ========================================
+
+        for index, contact in enumerate(contacts, start=1):
+
+            name = contact["name"]
+            phone = contact["phone"]
+            template = contact["message"]
+
+            # Replace {name}
+            personalized_message = template.replace(
+                "{name}",
+                name
+            )
+
+            print("\n--------------------------------")
+            print(f"Contact {index}")
+            print(f"Name: {name}")
+            print(f"Phone: {phone}")
+            print("--------------------------------")
+
+            result = {
+                "name": name,
+                "phone": phone,
+                "message": personalized_message,
+                "status": "Failed",
+                "screenshot": "",
+                "last_3_messages": [],
+                "error": ""
+            }
+
+            try:
+
+                # Random delay
+                human_delay(page)
+
+                # Clean phone number
+                clean_phone = (
+                    phone.replace("+", "")
+                    .replace(" ", "")
+                    .replace("-", "")
+                )
+
+                # Open chat
+                chat_url = (
+                    f"https://web.whatsapp.com/send?phone={clean_phone}"
+                )
+
+                print("Opening chat...")
+
+                page.goto(
+                    chat_url,
+                    wait_until="domcontentloaded"
+                )
+
+                page.wait_for_timeout(7000)
+
+                # ========================================
+                # FIND MESSAGE BOX
+                # ========================================
+
+                print("Looking for message box...")
+
+                message_box = page.locator(
+                    "footer div[contenteditable='true']"
+                )
+
+                message_box.wait_for(
+                    state="visible",
+                    timeout=30000
+                )
+
+                print("Message box found!")
+
+                human_delay(page)
+
+                # Click and type
+                message_box.click()
+
+                message_box.fill(
+                    personalized_message
+                )
+
+                print(
+                    f"Message typed: {personalized_message}"
+                )
+
+                human_delay(page)
+
+                # Send
+                message_box.press("Enter")
+
+                print("Message sent!")
+
+                # Wait after sending
+                page.wait_for_timeout(3000)
+
+                # ========================================
+                # TAKE SCREENSHOT
+                # ========================================
+
+                safe_name = (
+                    name.replace(" ", "_")
+                    .replace("/", "_")
+                    .replace("\\", "_")
+                )
+
+                screenshot_file = os.path.join(
+                    SCREENSHOT_FOLDER,
+                    f"{TODAY}_{safe_name}.png"
+                )
+
+                page.screenshot(
+                    path=screenshot_file,
+                    full_page=True
+                )
+
+                print(
+                    f"Screenshot saved: {screenshot_file}"
+                )
+
+                # ========================================
+                # EXTRACT LAST 3 MESSAGES
+                # ========================================
+
+                print("Extracting last 3 messages...")
+
+                last_messages = extract_last_messages(page)
+
+                print(
+                    "Last messages:",
+                    last_messages
+                )
+
+                # Update result
+                result["status"] = "Sent"
+                result["screenshot"] = screenshot_file
+                result["last_3_messages"] = last_messages
+
+                print(f"Completed: {name}")
+
+                # Random delay before next contact
+                human_delay(page)
+
+            except Exception as e:
+
+                error_message = str(e)
+
+                print(f"ERROR for {name}:")
+                print(error_message)
+
+                result["status"] = "Failed"
+                result["error"] = error_message
+
+            # Add report
+            reports.append(result)
+
+        # ========================================
+        # SAVE JSON REPORT
+        # ========================================
+
+        print("\nSaving JSON report...")
+
+        with open(
+            JSON_REPORT,
+            "w",
+            encoding="utf-8"
+        ) as file:
+
+            json.dump(
+                reports,
+                file,
+                indent=4,
+                ensure_ascii=False
+            )
+
+        print(f"JSON saved: {JSON_REPORT}")
+
+        # ========================================
+        # SAVE EXCEL REPORT
+        # ========================================
+
+        print("Saving Excel report...")
+
+        report_workbook = Workbook()
+
+        sheet = report_workbook.active
+
+        sheet.title = "WhatsApp Report"
+
+        # Headings
+        sheet.append([
+            "Name",
+            "Phone",
+            "Message",
+            "Status",
+            "Screenshot",
+            "Last 3 Messages",
+            "Error"
+        ])
+
+        # Report data
+        for report in reports:
+
+            sheet.append([
+                report["name"],
+                report["phone"],
+                report["message"],
+                report["status"],
+                report["screenshot"],
+                " | ".join(
+                    report["last_3_messages"]
+                ),
+                report["error"]
+            ])
+
+        # Column sizes
+        sheet.column_dimensions["A"].width = 20
+        sheet.column_dimensions["B"].width = 20
+        sheet.column_dimensions["C"].width = 40
+        sheet.column_dimensions["D"].width = 15
+        sheet.column_dimensions["E"].width = 40
+        sheet.column_dimensions["F"].width = 50
+        sheet.column_dimensions["G"].width = 40
+
+        report_workbook.save(EXCEL_REPORT)
+
+        print(f"Excel saved: {EXCEL_REPORT}")
+
+        print("\n========================================")
+        print("AUTOMATION COMPLETED")
+        print("========================================")
+
+        print(f"JSON Report: {JSON_REPORT}")
+        print(f"Excel Report: {EXCEL_REPORT}")
+        print(f"Screenshots Folder: {SCREENSHOT_FOLDER}")
+
+        # Keep browser open briefly
+        page.wait_for_timeout(5000)
+
+        browser.close()
+
+
+# ========================================
+# RUN PROGRAM
+# ========================================
+
+if __name__ == "__main__":
+    main()
